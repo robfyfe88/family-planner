@@ -48,6 +48,7 @@ import {
 } from "@/app/app/budget/freedom-actions";
 import {
   allocateDebtOverpayment,
+  legacyForecast,
   canReceiveOverpayment,
   orderDebts,
   overpaymentCapacity,
@@ -57,13 +58,14 @@ type Workspace = Awaited<ReturnType<typeof fetchMoneyWorkspace>>;
 type WorkspaceTransaction = Workspace["transactions"][number];
 type WorkspaceCategory = Workspace["categories"][number];
 type WorkspaceView = "transactions" | "categories" | "plan" | "rules";
-type Debt = { id: string; name: string; balance: number; apr: number; minimum: number; promotionalEndDate: string };
+type Debt = import("@/lib/debt-plan").DebtPlanItem;
 type Goal = { id: string; name: string; target: number; saved: number; monthly: number; targetDate: string };
 
 type ModernMonthlyPlanProps = {
   debts?: Debt[];
+  repaymentPlan?: import("@/lib/debt-domain").RepaymentPlan;
   goals?: Goal[];
-  strategy?: "avalanche" | "snowball";
+  strategy?: import("@/lib/debt-domain").Strategy;
   emergencyFundMonths?: number;
   forecastDebtExtra?: number;
   forecastSavingsContribution?: number;
@@ -124,93 +126,26 @@ const categoryTone = (name: string) => {
   return tones[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % tones.length];
 };
 
-function estimateDebtFreeMonths(
-  debts: Debt[],
-  strategy: "avalanche" | "snowball",
-  extraPayment: number
-) {
-  const working = debts
-    .filter((debt) => debt.balance > 0)
-    .map((debt) => ({ ...debt }));
-  if (working.length === 0) return 0;
-
-  const monthlyBudget = working.reduce((sum, debt) => sum + debt.minimum, 0) + Math.max(0, extraPayment);
-  if (monthlyBudget <= 0) return 600;
-
-  let months = 0;
-  while (working.some((debt) => debt.balance > 0.005) && months < 600) {
-    months += 1;
-    working.forEach((debt) => {
-      if (debt.balance > 0) debt.balance += debt.balance * (debt.apr / 100 / 12);
-    });
-    let remaining = monthlyBudget;
-    working.forEach((debt) => {
-      if (debt.balance <= 0 || remaining <= 0) return;
-      const payment = Math.min(debt.balance, debt.minimum, remaining);
-      debt.balance -= payment;
-      remaining -= payment;
-    });
-    const ordered = orderDebts(
-      working.filter((debt) => debt.balance > 0 && canReceiveOverpayment(debt)),
-      strategy
-    );
-    ordered.forEach((debt) => {
-      if (remaining <= 0) return;
-      const payment = Math.min(debt.balance, remaining);
-      debt.balance -= payment;
-      remaining -= payment;
-    });
-  }
-  return months;
+function estimateDebtFreeMonths(debts: Debt[], strategy: import("@/lib/debt-domain").Strategy, extraPayment: number, plan?: ModernMonthlyPlanProps["repaymentPlan"]) {
+  const released = Math.max(0, (plan?.committedScheduledPence ?? 0) / 100 - debts.reduce((sum, d) => sum + d.minimum, 0));
+  return legacyForecast(debts, strategy, Math.max(0, extraPayment - released), plan).cycles ?? 600;
 }
-
-function projectDebtsForward(
-  debts: Debt[],
-  strategy: "avalanche" | "snowball",
-  monthlyExtra: number,
-  months: number
-) {
-  const working = debts.map((debt) => ({ ...debt }));
-  const monthlyDebtBudget = roundMoney(
-    working.reduce((sum, debt) => sum + debt.minimum, 0) + Math.max(0, monthlyExtra)
-  );
-  for (let month = 0; month < months; month += 1) {
-    working.forEach((debt) => {
-      if (debt.balance <= 0) return;
-      debt.balance = roundMoney(debt.balance + debt.balance * (debt.apr / 100 / 12));
-    });
-
-    let remainingBudget = monthlyDebtBudget;
-    working.forEach((debt) => {
-      if (debt.balance <= 0 || remainingBudget <= 0) return;
-      const payment = Math.min(debt.balance, debt.minimum, remainingBudget);
-      debt.balance = roundMoney(Math.max(0, debt.balance - payment));
-      remainingBudget = roundMoney(remainingBudget - payment);
-    });
-
-    const ordered = orderDebts(
-      working.filter((debt) => debt.balance > 0 && canReceiveOverpayment(debt)),
-      strategy
-    );
-    ordered.forEach((debt) => {
-      if (remainingBudget <= 0) return;
-      const payment = Math.min(debt.balance, remainingBudget);
-      debt.balance = roundMoney(Math.max(0, debt.balance - payment));
-      remainingBudget = roundMoney(remainingBudget - payment);
-    });
-  }
-
-  return working.map((debt) => ({
-    ...debt,
-    balance: roundMoney(debt.balance),
-    minimum: roundMoney(Math.min(debt.minimum, debt.balance)),
-  }));
+function projectDebtsForward(debts: Debt[], strategy: import("@/lib/debt-domain").Strategy, monthlyExtra: number, months: number, plan?: ModernMonthlyPlanProps["repaymentPlan"]) {
+  if (months <= 0) return debts;
+  const released = Math.max(0, (plan?.committedScheduledPence ?? 0) / 100 - debts.reduce((sum, d) => sum + d.minimum, 0));
+  const forecast = legacyForecast(debts, strategy, Math.max(0, monthlyExtra - released), plan);
+  return debts.map(d => {
+    const rows = forecast.months.slice(0, months).flatMap(m => m.allocations.filter(a => a.id === d.id));
+    const closing = rows.at(-1)?.closing ?? Math.round(d.balance * 100);
+    return { ...d, balance: closing / 100, minimum: Math.min(d.minimum, closing / 100) };
+  });
 }
 
 export default function ModernMonthlyPlan({
   debts = [],
+  repaymentPlan,
   goals = [],
-  strategy = "avalanche",
+  strategy = "snowball",
   emergencyFundMonths = 3,
   forecastDebtExtra = 0,
   forecastSavingsContribution = 0,
@@ -272,7 +207,7 @@ export default function ModernMonthlyPlan({
       };
       const bufferTopUp = Math.max(0, nextBuffer.target - nextBuffer.balance);
       const regularExpenses = fundedBudget.expenses
-        .filter((item) => !isFlexAllowance(item.label))
+        .filter((item) => !isFlexAllowance(item.label) && item.categoryName !== "Debt repayments")
         .reduce((sum, item) => sum + item.amount, 0);
       setUnforeseenBuffer(nextBuffer);
       setPlannedExpenses(roundMoney(
@@ -280,7 +215,7 @@ export default function ModernMonthlyPlan({
         flexRows.reduce((sum, item) => sum + item.amount, 0) +
         bufferTopUp
       ));
-      setCommittedBills(fundedBudget.expenses.filter((item) => !isFlexAllowance(item.label)));
+      setCommittedBills(fundedBudget.expenses.filter((item) => !isFlexAllowance(item.label) && item.categoryName !== "Debt repayments"));
     } catch {
       setToast("We couldn’t load this month. Please refresh and try again.");
     } finally {
@@ -345,8 +280,9 @@ export default function ModernMonthlyPlan({
 
   const currentPayMonthIndex = now.getFullYear() * 12 + now.getMonth();
   const selectedPayMonthIndex = cursor.year * 12 + cursor.month - 1;
-  const forecastSteps = Math.max(0, selectedPayMonthIndex - currentPayMonthIndex);
-  const projectedDebts = projectDebtsForward(debts, strategy, forecastDebtExtra, forecastSteps);
+  const planStartIndex = repaymentPlan ? Number(repaymentPlan.startMonth.slice(0, 4)) * 12 + Number(repaymentPlan.startMonth.slice(5, 7)) - 1 : currentPayMonthIndex + 1;
+  const forecastSteps = Math.max(0, selectedPayMonthIndex + 1 - planStartIndex);
+  const projectedDebts = projectDebtsForward(debts, strategy, forecastDebtExtra, forecastSteps, repaymentPlan);
   const activeProjectedDebts = projectedDebts.filter((debt) => debt.balance > 0);
   const projectedDebtTotal = roundMoney(activeProjectedDebts.reduce((sum, debt) => sum + debt.balance, 0));
   const currentDebtTotal = roundMoney(debts.reduce((sum, debt) => sum + debt.balance, 0));
@@ -360,12 +296,12 @@ export default function ModernMonthlyPlan({
   const availableToAssign = roundMoney(plannedIncome - coreOutgoings);
   const emergencyGoal = goals.find((goal) => /emergency|rainy day|buffer/i.test(goal.name));
   const emergencySaved = roundMoney((emergencyGoal?.saved || 0) + forecastSavingsContribution * forecastSteps);
-  const oneMonthBuffer = Math.max(0, coreOutgoings);
-  const fullEmergencyTarget = oneMonthBuffer * Math.max(1, emergencyFundMonths);
+  const oneMonthBuffer = (repaymentPlan?.protectedPence ?? 200000) / 100;
+  const fullEmergencyTarget = (repaymentPlan?.emergencyTargetPence ?? 1200000) / 100;
   const needsStarterBuffer = emergencySaved < oneMonthBuffer;
   const orderedDebts = orderDebts(
     activeProjectedDebts.filter((debt) => debt.balance > debt.minimum && canReceiveOverpayment(debt)),
-    strategy
+    strategy, repaymentPlan
   );
   const priorityDebt = orderedDebts[0];
   const fixedZeroDebts = activeProjectedDebts.filter((debt) => !canReceiveOverpayment(debt));
@@ -376,12 +312,12 @@ export default function ModernMonthlyPlan({
         priorityDebt ? Math.ceil(positiveAvailable * 100 / 2) / 100 : positiveAvailable
       )
     : 0;
-  const proposedDebtOverpayment = priorityDebt ? roundMoney(Math.max(0, positiveAvailable - baseEmergencyContribution)) : 0;
+  const proposedDebtOverpayment = strategy === "minimum" ? 0 : priorityDebt ? repaymentPlan ? forecastDebtExtra + Math.max(0, debts.reduce((s, d) => s + d.minimum, 0) - debtMinimums) : roundMoney(Math.max(0, positiveAvailable - baseEmergencyContribution)) : 0;
   const debtOverpayment = roundMoney(Math.min(proposedDebtOverpayment, overpaymentCapacity(activeProjectedDebts)));
   const emergencyContribution = roundMoney(baseEmergencyContribution + proposedDebtOverpayment - debtOverpayment);
   const futureContribution = priorityDebt ? 0 : roundMoney(Math.max(0, positiveAvailable - emergencyContribution));
-  const debtAllocations = allocateDebtOverpayment(activeProjectedDebts, strategy, debtOverpayment).allocations;
-  const debtFreeMonths = estimateDebtFreeMonths(activeProjectedDebts, strategy, debtOverpayment);
+  const debtAllocations = allocateDebtOverpayment(activeProjectedDebts, strategy, debtOverpayment, repaymentPlan).allocations;
+  const debtFreeMonths = estimateDebtFreeMonths(activeProjectedDebts, strategy, debtOverpayment, repaymentPlan);
   const debtFreeDate = debtFreeMonths > 0 && debtFreeMonths < 600
     ? new Date(Date.UTC(cursor.year, cursor.month - 1 + debtFreeMonths, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric" })
     : "";
@@ -890,10 +826,10 @@ export default function ModernMonthlyPlan({
                     />
                   );
                 }) : (
-                  <RecommendationLine icon={<Sparkles />} label="Additional savings" value={futureContribution} note={fixedZeroDebts.length ? "Permanent 0% plans remain on their minimum payments" : "After this month’s costs and safety buffer"} />
+                  <RecommendationLine icon={<Sparkles />} label="Additional savings" value={futureContribution} note={fixedZeroDebts.length ? "Restricted accounts remain on their scheduled payments" : "After this month’s costs and safety buffer"} />
                 )}
               </div>
-              <small className="recommendation-note">Until one month of commitments is saved, available money is split between your emergency buffer and eligible debts. Permanent 0% plans receive only their minimum payment. No debt is allocated more than its remaining balance.</small>
+              <small className="recommendation-note">Until the protected starter target is saved, available money is split between your emergency buffer and eligible debts. Overpayment restrictions are respected. No debt is allocated more than its remaining balance.</small>
             </section>
           </div>
         </div>

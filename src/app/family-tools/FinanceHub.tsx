@@ -19,28 +19,26 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
+import DebtFreedomDashboard from "./DebtFreedom";
 import ModernMonthlyPlan from "./ModernMonthlyPlan";
 import { fetchBudgetRowsForMonth } from "@/app/app/budget/actions";
 import {
-  allocateDebtOverpayment,
+  legacyForecast,
   canReceiveOverpayment,
-  orderDebts,
   overpaymentCapacity,
 } from "@/lib/debt-plan";
 import {
   fetchUnforeseenBuffer,
   fetchFreedomData,
-  removeDebt,
-  saveDebt,
   saveFinancialProfile,
   saveGoal,
 } from "@/app/app/budget/freedom-actions";
 
 type View = "overview" | "plan" | "debt" | "savings";
-type Strategy = "avalanche" | "snowball";
-type Debt = { id: string; name: string; balance: number; apr: number; minimum: number; promotionalEndDate: string };
+type Strategy = import("@/lib/debt-domain").Strategy;
+type Debt = import("@/lib/debt-plan").DebtPlanItem;
 type Goal = { id: string; name: string; target: number; saved: number; monthly: number; targetDate: string };
-type Profile = { strategy: Strategy; extraPayment: number; fireTarget: number; emergencyFundMonths: number };
+type Profile = { strategy: Strategy; extraPayment: number; fireTarget: number; emergencyFundMonths: number; plan?: import("@/lib/debt-domain").RepaymentPlan };
 
 const money = (value: number, compact = false) =>
   new Intl.NumberFormat("en-GB", {
@@ -61,107 +59,15 @@ const selectNumericValue = (event: React.FocusEvent<HTMLInputElement>) => event.
 const monthName = new Intl.DateTimeFormat("en-GB", { month: "long" }).format(new Date());
 const flexLabels = new Set(["unforeseen monthly costs", "joint family spending"]);
 
-type DebtForecastPayment = {
-  month: number;
-  opening: number;
-  interest: number;
-  minimum: number;
-  extra: number;
-  closing: number;
-};
-
-function buildDebtForecast(debts: Debt[], strategy: Strategy, extra: number) {
-  const working = debts
-    .filter((debt) => debt.balance > 0)
-    .map((debt) => ({ ...debt }));
-  const monthlyBudget = working.reduce((sum, debt) => sum + debt.minimum, 0) + Math.max(0, extra);
-  const byDebt: Record<string, DebtForecastPayment[]> = Object.fromEntries(debts.map((debt) => [debt.id, []]));
-  let interest = 0;
-  let months = 0;
-  const cleared: Array<{ name: string; month: number }> = [];
-
-  while (working.some((debt) => debt.balance > 0.005) && months < 600 && monthlyBudget > 0) {
-    months += 1;
-    const paymentRows = new Map<string, DebtForecastPayment>();
-    for (const debt of working) {
-      if (debt.balance <= 0) continue;
-      const opening = debt.balance;
-      const charged = debt.balance * (debt.apr / 100 / 12);
-      debt.balance += charged;
-      interest += charged;
-      paymentRows.set(debt.id, {
-        month: months - 1,
-        opening,
-        interest: charged,
-        minimum: 0,
-        extra: 0,
-        closing: debt.balance,
-      });
-    }
-
-    let remaining = monthlyBudget;
-    for (const debt of working) {
-      if (debt.balance <= 0 || remaining <= 0) continue;
-      const payment = Math.min(debt.balance, debt.minimum, remaining);
-      debt.balance -= payment;
-      remaining -= payment;
-      const row = paymentRows.get(debt.id);
-      if (row) row.minimum = payment;
-    }
-
-    const ordered = orderDebts(working.filter(canReceiveOverpayment), strategy);
-    for (const debt of ordered) {
-      if (debt.balance <= 0 || remaining <= 0) continue;
-      const payment = Math.min(debt.balance, remaining);
-      debt.balance -= payment;
-      remaining -= payment;
-      const row = paymentRows.get(debt.id);
-      if (row) row.extra += payment;
-    }
-
-    for (const debt of working) {
-      const row = paymentRows.get(debt.id);
-      if (!row) continue;
-      row.opening = roundMoney(row.opening);
-      row.interest = roundMoney(row.interest);
-      row.minimum = roundMoney(row.minimum);
-      row.extra = roundMoney(row.extra);
-      row.closing = roundMoney(Math.max(0, debt.balance));
-      byDebt[debt.id].push(row);
-    }
-
-    for (const debt of working) {
-      if (debt.balance <= 0.005 && !cleared.some((item) => item.name === debt.name)) {
-        cleared.push({ name: debt.name, month: months });
-      }
-    }
-  }
-
-  return {
-    months,
-    interest,
-    monthlyBudget,
-    cleared,
-    byDebt,
-    possible: working.length === 0 || working.every((debt) => debt.balance <= 0.005),
-  };
-}
-
-function calculatePayoff(debts: Debt[], strategy: Strategy, extra: number) {
-  return buildDebtForecast(debts, strategy, extra);
-}
-
-function forecastMonthLabel(monthIndex: number) {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth() + 1 + monthIndex, 1)
-    .toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+function calculatePayoff(debts: Debt[], strategy: Strategy, extra: number, plan?: Profile["plan"]) {
+  const forecast = legacyForecast(debts, strategy, extra, plan);
+  return { months: forecast.cycles ?? 600, interest: forecast.totalInterest / 100, monthlyBudget: forecast.monthlyBudget / 100 };
 }
 
 export default function FinanceHub() {
   const [view, setView] = React.useState<View>("overview");
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
-  const [savingDebtId, setSavingDebtId] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState("");
   const [income, setIncome] = React.useState(0);
   const [expenses, setExpenses] = React.useState(0);
@@ -169,7 +75,7 @@ export default function FinanceHub() {
   const [debts, setDebts] = React.useState<Debt[]>([]);
   const [goals, setGoals] = React.useState<Goal[]>([]);
   const [profile, setProfile] = React.useState<Profile>({
-    strategy: "avalanche",
+    strategy: "snowball",
     extraPayment: 0,
     fireTarget: 0,
     emergencyFundMonths: 3,
@@ -194,7 +100,7 @@ export default function FinanceHub() {
         : legacyUnforeseen?.amount ?? 0;
       const unforeseenTopUp = Math.max(0, unforeseenTarget - unforeseenBuffer.balance);
       const regularCosts = fundedBudget.expenses
-        .filter((row) => !flexLabels.has(row.label.trim().toLowerCase()))
+        .filter((row) => !flexLabels.has(row.label.trim().toLowerCase()) && row.categoryName !== "Debt repayments")
         .reduce((sum, row) => sum + row.amount, 0);
       const jointSpending = fundedBudget.expenses
         .filter((row) => row.label.trim().toLowerCase() === "joint family spending")
@@ -223,27 +129,25 @@ export default function FinanceHub() {
   const emergencyGoal = goals.find((goal) => /emergency|rainy day|buffer/i.test(goal.name));
   const emergencySaved = emergencyGoal?.saved || 0;
   const extraAfterCommitments = roundMoney(Math.max(0, income - expenses - debtMinimums));
-  const starterEmergencyTarget = roundMoney(expenses + debtMinimums);
-  const fullEmergencyTarget = roundMoney(starterEmergencyTarget * Math.max(1, profile.emergencyFundMonths));
+  const starterEmergencyTarget = (profile.plan?.protectedPence ?? 200000) / 100;
+  const fullEmergencyTarget = (profile.plan?.emergencyTargetPence ?? 1200000) / 100;
   const baseSuggestedSavings = emergencySaved < starterEmergencyTarget
     ? Math.min(
         roundMoney(starterEmergencyTarget - emergencySaved),
         attackableDebtTotal > 0 ? Math.ceil(extraAfterCommitments * 100 / 2) / 100 : extraAfterCommitments
       )
     : attackableDebtTotal === 0 ? extraAfterCommitments : 0;
-  const proposedDebtExtra = attackableDebtTotal > 0
-    ? roundMoney(Math.max(0, extraAfterCommitments - baseSuggestedSavings))
-    : 0;
+  const planAvailable = Math.max(0, extraAfterCommitments - baseSuggestedSavings - (profile.plan?.reservePence ?? 0) / 100);
+  const releasedPayments = Math.max(0, (profile.plan?.committedScheduledPence ?? 0) / 100 - debtMinimums);
+  const proposedDebtExtra = profile.strategy === "minimum" ? 0 : attackableDebtTotal > 0 ? profile.plan
+    ? releasedPayments + (profile.plan.mode === "fixed" ? profile.plan.extraPence / 100 : Math.max(0, planAvailable - releasedPayments) * (profile.plan.mode === "all" ? 1 : profile.plan.surplusPercent / 100))
+    : planAvailable : 0;
   const suggestedDebtExtra = roundMoney(Math.min(proposedDebtExtra, overpaymentCapacity(debts)));
   const suggestedSavings = roundMoney(baseSuggestedSavings + proposedDebtExtra - suggestedDebtExtra);
   const shortfall = roundMoney(Math.max(0, expenses + debtMinimums - income));
-  const debtAllocations = React.useMemo(
-    () => allocateDebtOverpayment(debts, profile.strategy, suggestedDebtExtra).allocations,
-    [debts, profile.strategy, suggestedDebtExtra]
-  );
   const payoff = React.useMemo(
-    () => calculatePayoff(debts, profile.strategy, suggestedDebtExtra),
-    [debts, profile.strategy, suggestedDebtExtra]
+    () => calculatePayoff(debts, profile.strategy, Math.max(0, suggestedDebtExtra - releasedPayments), profile.plan),
+    [debts, profile, suggestedDebtExtra, releasedPayments]
   );
 
   async function updateProfile(patch: Partial<Profile>) {
@@ -253,22 +157,6 @@ export default function FinanceHub() {
       await saveFinancialProfile(next);
     } catch {
       setMessage("That setting didn’t save. Please try again.");
-    }
-  }
-
-  async function persistDebt(debt: Debt) {
-    if (savingDebtId) return;
-    setSavingDebtId(debt.id);
-    try {
-      const saved = await saveDebt({ ...debt, id: debt.id.startsWith("new-") ? undefined : debt.id });
-      if (debt.id.startsWith("new-")) {
-        setDebts((items) => items.map((item) => item.id === debt.id ? { ...debt, id: saved.id } : item));
-      }
-      setMessage(`${debt.name.trim() || "Debt"} saved.`);
-    } catch {
-      setMessage("That debt didn’t save. Please try again.");
-    } finally {
-      setSavingDebtId(null);
     }
   }
 
@@ -343,29 +231,14 @@ export default function FinanceHub() {
           goals={goals}
           strategy={profile.strategy}
           emergencyFundMonths={profile.emergencyFundMonths}
+          repaymentPlan={profile.plan}
           forecastDebtExtra={suggestedDebtExtra}
           forecastSavingsContribution={suggestedSavings}
           onFinanceChanged={() => load(true)}
         />
       )}
 
-      {view === "debt" && (
-        <DebtFreedom
-          debts={debts}
-          setDebts={setDebts}
-          profile={profile}
-          updateProfile={updateProfile}
-          persistDebt={persistDebt}
-          savingDebtId={savingDebtId}
-          payoff={payoff}
-          suggestedExtra={suggestedDebtExtra}
-          allocations={debtAllocations}
-          onRemove={async (id) => {
-            setDebts((items) => items.filter((item) => item.id !== id));
-            if (!id.startsWith("new-")) await removeDebt(id);
-          }}
-        />
-      )}
+      {view === "debt" && <DebtFreedomDashboard onChanged={() => load(true)} />}
 
       {view === "savings" && (
         <EmergencySavings
@@ -450,7 +323,7 @@ function Overview(props: {
           tone="lavender"
           label="Debt overpayment"
           value={money(suggestedDebtExtra)}
-          note={attackableDebtTotal > 0 ? `${money(attackableDebtTotal)} eligible for overpayments` : debtTotal > 0 ? "Fixed 0% plans stay on minimums" : "No debt balance entered"}
+          note={attackableDebtTotal > 0 ? `${money(attackableDebtTotal)} eligible for overpayments` : debtTotal > 0 ? "Accounts with overpayment restrictions" : "No debt balance entered"}
         />
       </section>
 
@@ -468,7 +341,7 @@ function Overview(props: {
           />
           <ActionRow
             done={debtTotal === 0}
-            title={attackableDebtTotal > 0 ? "Check the priority debt" : debtTotal > 0 ? "Keep fixed 0% plans on schedule" : "Add your debt balances"}
+            title={attackableDebtTotal > 0 ? "Check the priority debt" : debtTotal > 0 ? "Keep restricted plans on schedule" : "Add your debt balances"}
             detail={attackableDebtTotal > 0 ? `${money(suggestedDebtExtra)} extra from this pay · projected ${formatMonths(payoffMonths)}` : debtTotal > 0 ? "Minimum payments only; no overpayments are assigned." : "Add balances, minimums and APR where known."}
             onClick={() => onNavigate("debt")}
           />
@@ -533,125 +406,6 @@ function FlowRow({ label, value, total, color }: { label: string; value: number;
   );
 }
 
-function DebtFreedom({ debts, setDebts, profile, updateProfile, persistDebt, savingDebtId, payoff, suggestedExtra, allocations, onRemove }: {
-  debts: Debt[]; setDebts: React.Dispatch<React.SetStateAction<Debt[]>>; profile: Profile;
-  updateProfile: (patch: Partial<Profile>) => Promise<void>; persistDebt: (debt: Debt) => Promise<void>;
-  savingDebtId: string | null;
-  payoff: ReturnType<typeof calculatePayoff>; suggestedExtra: number; onRemove: (id: string) => Promise<void>;
-  allocations: Array<{ id: string; name: string; amount: number }>;
-}) {
-  const total = debts.reduce((sum, debt) => sum + debt.balance, 0);
-  const update = (id: string, patch: Partial<Debt>) =>
-    setDebts((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
-
-  return (
-    <div className="debt-layout">
-      <section className="finance-panel debt-summary">
-        <div className="section-heading">
-          <div><span className="section-kicker">Your exit plan</span><h2>Pay debts down with purpose</h2><p>Enter each balance, minimum and APR. Add an end date only for a temporary 0% deal; permanent 0% plans stay on minimum payments.</p></div>
-        </div>
-        <div className="debt-kpis">
-          <div><span>Total remaining</span><strong>{money(total)}</strong></div>
-          <div><span>Planned debt payment</span><strong>{money(payoff.monthlyBudget)}</strong></div>
-          <div><span>Projected debt-free</span><strong>{total === 0 ? "Today" : formatMonths(payoff.months)}</strong></div>
-          <div><span>Projected interest</span><strong>{money(payoff.interest)}</strong></div>
-        </div>
-        <div className="debt-maths" aria-label="How this pay cycle's debt payment is calculated">
-          <span><small>Debt minimums</small><strong>{money(payoff.monthlyBudget - suggestedExtra)}</strong></span>
-          <b>+</b>
-          <span><small>Affordable overpayment</small><strong>{money(suggestedExtra)}</strong></span>
-          <b>=</b>
-          <span><small>Total debt payment</small><strong>{money(payoff.monthlyBudget)}</strong></span>
-        </div>
-        <div className="strategy-box">
-          <div>
-            <span className="section-kicker">Payoff strategy</span>
-            <div className="segmented">
-              <button className={profile.strategy === "avalanche" ? "active" : ""} onClick={() => updateProfile({ strategy: "avalanche" })}>Avalanche</button>
-              <button className={profile.strategy === "snowball" ? "active" : ""} onClick={() => updateProfile({ strategy: "snowball" })}>Snowball</button>
-            </div>
-            <p>{profile.strategy === "avalanche" ? "Highest APR first — usually saves the most interest." : "Smallest eligible balance first — fixed 0% plans stay on minimum payments."}</p>
-          </div>
-          <div className="recommended-extra"><span>From this pay-cycle plan</span><strong>{money(suggestedExtra)}</strong><small>extra after commitments, flexible costs and emergency saving</small></div>
-        </div>
-        {allocations.length > 0 && (
-          <div className="debt-allocation">
-            <span className="section-kicker">This month&apos;s overpayment split</span>
-            {allocations.map((allocation, index) => (
-              <div key={allocation.id}>
-                <span>{index + 1}. {allocation.name}</span>
-                <strong>{money(allocation.amount)}</strong>
-              </div>
-            ))}
-            <small>Each debt receives only what it needs after its minimum payment; any remainder rolls to the next eligible debt.</small>
-          </div>
-        )}
-      </section>
-
-      <section className="finance-panel">
-        <div className="panel-title-row">
-          <div><span className="section-kicker">Household debts</span><h3>Balances, rates and minimum payments</h3></div>
-          <button className="soft-button" onClick={() => setDebts((items) => [...items, { id: `new-${Date.now()}`, name: "New debt", balance: 0, apr: 0, minimum: 0, promotionalEndDate: "" }])}><Plus size={16} /> Add debt</button>
-        </div>
-        {debts.length === 0 ? (
-          <EmptyState icon={<Landmark />} title="No debts added" text="If you’re already debt free, brilliant. Otherwise add each balance to build your plan." />
-        ) : (
-          <div className="debt-list">
-            {orderDebts(debts, profile.strategy).map((debt, index) => {
-              const schedule = payoff.byDebt[debt.id] || [];
-              const finalPayment = schedule[schedule.length - 1];
-              const clearLabel = finalPayment?.closing === 0
-                ? `Projected clear ${forecastMonthLabel(finalPayment.month)}`
-                : "No clearing date yet";
-              return (
-                <article className={`editable-row ${canReceiveOverpayment(debt) ? "" : "fixed-zero"}`} key={debt.id}>
-                  <div className="row-order">{index + 1}</div>
-                  <label><span>Name</span><input value={debt.name} onChange={(e) => update(debt.id, { name: e.target.value })} /></label>
-                  <MoneyInput label="Balance" value={debt.balance} onChange={(balance) => update(debt.id, { balance })} />
-                  <label><span>APR</span><div className="suffix-input"><input type="number" min="0" step=".01" value={debt.apr} onFocus={selectNumericValue} onChange={(e) => update(debt.id, { apr: number(e.target.value) })} /><b>%</b></div></label>
-                  <MoneyInput label="Minimum" value={debt.minimum} onChange={(minimum) => update(debt.id, { minimum })} />
-                  <label className="promo-date-field">
-                    <span>0% ends (optional)</span>
-                    <input type="date" value={debt.promotionalEndDate} onChange={(event) => update(debt.id, { promotionalEndDate: event.target.value })} />
-                    {debt.apr === 0 && !debt.promotionalEndDate && <small>Minimum only</small>}
-                  </label>
-                  <button className="soft-button debt-save-button" disabled={Boolean(savingDebtId)} onClick={() => persistDebt(debt)}>
-                    {savingDebtId === debt.id ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />}
-                    {savingDebtId === debt.id ? "Saving" : "Save"}
-                  </button>
-                  <button className="icon-button danger" onClick={() => onRemove(debt.id)} aria-label={`Remove ${debt.name}`}><Trash2 size={16} /></button>
-                  <details className="debt-forecast-details">
-                    <summary>
-                      <span><ChevronRight size={15} /><b>Month-by-month forecast</b></span>
-                      <strong>{clearLabel}</strong>
-                    </summary>
-                    <div className="debt-forecast-table">
-                      <div className="debt-forecast-grid debt-forecast-head">
-                        <span>Month</span><span>Opening</span><span>Interest</span><span>Minimum</span><span>Extra</span><span>Closing</span>
-                      </div>
-                      {schedule.map((payment) => (
-                        <div className="debt-forecast-grid" key={`${debt.id}-${payment.month}`}>
-                          <b>{forecastMonthLabel(payment.month)}</b>
-                          <span>{money(payment.opening)}</span>
-                          <span>{money(payment.interest)}</span>
-                          <span>−{money(payment.minimum)}</span>
-                          <span className={payment.extra > 0 ? "forecast-extra" : ""}>−{money(payment.extra)}</span>
-                          <strong>{money(payment.closing)}</strong>
-                        </div>
-                      ))}
-                      {schedule.length === 0 && <p className="debt-forecast-empty">Enter a balance and minimum payment to build this forecast.</p>}
-                    </div>
-                  </details>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
 function EmergencySavings({ goal, profile, updateProfile, persistGoal, target, starterTarget, suggestedMonthly }: {
   goal?: Goal;
   profile: Profile;
@@ -675,7 +429,7 @@ function EmergencySavings({ goal, profile, updateProfile, persistGoal, target, s
     <div className="savings-layout">
       <section className="finance-panel emergency-panel">
         <div className="section-heading">
-          <div><span className="section-kicker">Your safety net</span><h2>Save something every month</h2><p>The first milestone is one month of commitments. Until then, Kinfold splits your extra money equally between this fund and your priority debt.</p></div>
+          <div><span className="section-kicker">Your safety net</span><h2>Save something every month</h2><p>The starter target is configurable in Debt freedom → Baby Steps & roadmap. Savings remain protected during debt clearance.</p></div>
         </div>
         <div className="emergency-kpis">
           <div><span>Saved now</span><strong>{money(saved)}</strong></div>
@@ -684,7 +438,7 @@ function EmergencySavings({ goal, profile, updateProfile, persistGoal, target, s
           <div><span>Full target</span><strong>{money(target)}</strong></div>
         </div>
         <div className="emergency-progress-block">
-          <div className="panel-title-row"><span>One-month starter buffer</span><strong>{Math.round(starterPercent)}%</strong></div>
+          <div className="panel-title-row"><span>Protected starter buffer</span><strong>{Math.round(starterPercent)}%</strong></div>
           <div className="goal-progress"><span style={{ width: `${starterPercent}%` }} /></div>
           <small>{money(Math.max(0, starterTarget - saved))} left to reach the first safety milestone.</small>
         </div>
@@ -699,7 +453,7 @@ function EmergencySavings({ goal, profile, updateProfile, persistGoal, target, s
         <div><span className="section-kicker">Simple rule</span><h3>Buffer first, without pausing debt progress</h3></div>
         <ol>
           <li><b>Cover commitments</b><span>Mortgage, bills and every debt minimum are protected first.</span></li>
-          <li><b>Build one month of safety</b><span>Half of the extra goes here and half attacks the priority debt.</span></li>
+          <li><b>Build your protected starter fund</b><span>Half of the extra goes here and half attacks the priority debt.</span></li>
           <li><b>Accelerate debt</b><span>After the starter buffer, all extra goes to debt until it is cleared.</span></li>
           <li><b>Finish the full buffer</b><span>Once debt is gone, the whole surplus builds towards {profile.emergencyFundMonths} months.</span></li>
         </ol>

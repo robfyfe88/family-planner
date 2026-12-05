@@ -2121,3 +2121,78 @@ body {
   .calendar-workspace > div:first-child { align-items: stretch; }
   .activities-calendar > .mt-2 { grid-template-columns: 1fr !important; }
 }
+
+/* Debt Freedom extends the existing Kinfold finance panels and palette. */
+.debt-freedom-v2 { display:grid; gap:24px; min-width:0; }
+.debt-freedom-v2 h2 { font-size:28px; font-weight:650; }
+.debt-freedom-v2 h3 { font-size:20px; font-weight:650; margin:6px 0 12px; }
+.debt-freedom-v2 h4,.df-dialog h4 { font-weight:650; margin:12px 0; }
+.debt-freedom-v2 p,.df-dialog p { line-height:1.6; margin:10px 0; }
+.debt-freedom-v2 small { display:block; line-height:1.5; }
+.df-status { display:flex; gap:8px; align-items:center; font-size:13px; background:#e8f2ec; color:#245645; padding:10px 14px; border-radius:20px; }
+.df-tabs { flex-wrap:wrap; width:fit-content; }
+.df-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:16px; margin:18px 0; }
+.df-fields label,.df-dialog label,.df-steps label,.debt-freedom-v2 label { font-size:13px; font-weight:500; }
+.df-fields label,.df-dialog form>label { display:grid; gap:7px; }
+.debt-freedom-v2 input:not([type=checkbox]):not([type=range]),.debt-freedom-v2 select,.df-dialog input:not([type=checkbox]),.df-dialog select,.df-dialog textarea { width:100%; border:1px solid #cbd7ce; background:white; border-radius:9px; min-height:42px; padding:9px 12px; color:#203e35; }
+.debt-freedom-v2 select { width:auto; max-width:100%; display:block; }
+.df-fields select { width:100%; }
+.df-dialog textarea { min-height:75px; }
+.df-dialog { max-width:800px!important; width:calc(100vw - 24px); max-height:90dvh; overflow:auto; background:#fafbf7; }
+.df-dialog form { display:grid; gap:12px; }
+.df-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.df-warning,.df-success { border-radius:12px; padding:16px 20px; line-height:1.6; }
+.df-warning { background:#fff5df; color:#704b13; border:1px solid #e7ce9b; }
+.df-warning ul { list-style:disc; padding-left:20px; margin-top:8px; }
+.df-warning button { text-decoration:underline; margin-left:8px; }
+.df-error { background:#fbe9e6; color:#923c30; border-color:#e1ada5; }
+.df-success { background:#e8f3eb; color:#245645; }
+.df-big { font-size:36px; display:block; margin:12px 0; letter-spacing:-1px; }
+.df-facts { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0; }
+.df-facts dt { color:#52675e; font-size:12px; }
+.df-facts dd { font-size:17px; font-weight:600; margin-top:4px; }
+.debt-freedom-v2 progress { width:100%; height:10px; border:0; border-radius:6px; overflow:hidden; accent-color:#377a65; background:#e4eae4; }
+.debt-freedom-v2 progress::-webkit-progress-bar { background:#e4eae4; }
+.debt-freedom-v2 progress::-webkit-progress-value { background:#377a65; border-radius:6px; }
+.df-queue { margin:16px 0; }
+.df-queue>div { display:flex; justify-content:space-between; gap:12px; margin-bottom:7px; }
+.df-queue small { color:#52675e; margin-top:4px; }
+.df-accounts article,.df-history { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; padding:16px 0; border-bottom:1px solid #e3e8e1; }
+.df-accounts article>div:first-child,.df-history>div:first-child { flex:1; min-width:170px; }
+.df-chart { height:300px; margin:24px -8px 12px; font-size:12px; }
+.df-table-wrap { overflow:auto; max-height:560px; margin-top:16px; }
+.df-table-wrap table { width:100%; border-collapse:collapse; font-size:12px; text-align:right; white-space:nowrap; }
+.df-table-wrap td,.df-table-wrap th { padding:12px; border-bottom:1px solid #e2e8df; }
+.df-table-wrap th:first-child { text-align:left; }
+.df-table-wrap thead { position:sticky; top:0; background:#f1f5ef; z-index:1; }
+.df-table-wrap th small { font-weight:400; white-space:normal; max-width:190px; }
+.df-cleared { background:#eaf5ed; }
+.df-mobile { display:none; }
+.df-comparison { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.df-comparison>div,.df-event { padding:16px; background:#f4f6ef; border-radius:12px; margin:12px 0; }
+.df-slider { display:grid; gap:8px; margin:20px 0; }
+.df-slider input { width:100%; accent-color:#377a65; }
+.df-save { display:flex; flex-wrap:wrap; justify-content:space-between; gap:20px; }
+.df-save>div:first-child { flex:1; min-width:220px; }
+.df-milestones { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+.df-milestones>div { display:flex; align-items:center; gap:10px; padding:12px; border:1px solid #e1e8df; border-radius:10px; }
+.df-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+.df-steps article { display:flex; gap:14px; padding:18px; border:1px solid #dce4db; border-radius:14px; }
+.df-steps article>b { display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:#e1eade; flex-shrink:0; }
+.df-steps article>div { flex:1; min-width:0; }
+.df-roadmap { list-style:decimal; padding-left:24px; line-height:2.2; }
+.df-dialog summary,.debt-freedom-v2 summary { cursor:pointer; font-weight:600; padding:8px 0; }
+.debt-freedom-v2 :focus-visible,.df-dialog :focus-visible { outline:3px solid #579487; outline-offset:3px; }
+@media(max-width:700px) {
+  .df-desktop { display:none; }.df-mobile { display:grid; gap:12px; margin-top:16px; }
+  .df-mobile details { border:1px solid #dce4db; border-radius:10px; padding:12px; }
+  .df-comparison,.df-fields,.df-facts { grid-template-columns:1fr; }
+  .df-chart { height:250px; }.df-big { font-size:30px; }
+  .df-tabs { width:100%; }.df-tabs button { flex:1; }
+  .df-save .df-actions,.df-actions .primary-button { width:100%; }
+  .df-accounts article { align-items:flex-start; }
+}
+.df-table-wrap thead th { background:#eef3eb; color:#264438; }
+.df-table-wrap tbody th { background:transparent; color:inherit; }
+@media(max-width:700px) { .debt-freedom-v2 { gap:16px; } }
+.debt-freedom-v2 textarea { display:block; width:100%; min-height:90px; border:1px solid #cbd7ce; border-radius:9px; padding:10px; background:white; }

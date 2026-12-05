@@ -1,5 +1,6 @@
 "use server";
 
+import { toForecastDebt } from "@/lib/debt-record";
 import { prisma } from "@/lib/prisma";
 import { getHouseholdIdOrThrow } from "@/lib/household";
 
@@ -207,9 +208,10 @@ export async function importStatementRows(rows: Array<{
 }>, accountName: string) {
   const householdId = await getHouseholdIdOrThrow();
   await ensureCategories(householdId);
-  const [rules, categories] = await Promise.all([
+  const [rules, categories, knownDebts] = await Promise.all([
     prisma.categoryRule.findMany({ where: { householdId } }),
     prisma.budgetCategory.findMany({ where: { householdId } }),
+    prisma.debt.findMany({where:{householdId}}),
   ]);
   const account = await prisma.account.upsert({
     where: { householdId_name: { householdId, name: accountName.trim() || "Statement import" } },
@@ -224,6 +226,10 @@ export async function importStatementRows(rows: Array<{
     const date = new Date(`${row.date}T00:00:00.000Z`);
     const flow = row.flow || (row.amount < 0 ? "expense" : "income");
     const amountPence = Math.round(Math.abs(row.amount) * 100) * (flow === "expense" ? -1 : 1);
+    const namedDebt = knownDebts.find(d=>description.toLowerCase().includes(d.name.toLowerCase()));
+    const transactional = namedDebt && toForecastDebt(namedDebt).details.category === "transactional";
+    // A manually recorded debt payment already has its one budget outflow.
+    if(namedDebt && await prisma.debtEntry.findFirst({where:{debtId:namedDebt.id,date,amountPence:Math.abs(amountPence),transactionId:{not:null}}})) { skipped+=1;continue; }
     const duplicate = await prisma.transaction.findFirst({
       where: { householdId, accountId: account.id, date, amountPence, description },
     });
@@ -236,7 +242,7 @@ export async function importStatementRows(rows: Array<{
     const bankCategory = row.bankCategory?.trim().toUpperCase().replace(/[\s-]+/g, "_") || "";
     const mappedName = BANK_CATEGORY_ALIASES[bankCategory];
     const debtLabel = isDebtLabel(description);
-    const internalTransfer = /\bjoint savings\b|transfer (?:from|into) easy saver/i.test(description);
+    const internalTransfer = transactional || /\bjoint savings\b|transfer (?:from|into) easy saver/i.test(description);
     const mappedCategory = internalTransfer
       ? categories.find((item) => item.name === "Transfers")
       : debtLabel
@@ -244,7 +250,7 @@ export async function importStatementRows(rows: Array<{
       : mappedName
       ? categories.find((item) => item.name === mappedName && item.flow === flow)
       : undefined;
-    if (flow === "expense" && debtLabel) {
+    if (flow === "expense" && debtLabel && !transactional) {
       const debtName = description.split("—")[0].trim();
       const existingDebt = await prisma.debt.findFirst({
         where: { householdId, name: { equals: debtName, mode: "insensitive" } },
@@ -260,7 +266,7 @@ export async function importStatementRows(rows: Array<{
       } else if (existingDebt.minimumPence === 0) {
         await prisma.debt.update({
           where: { id: existingDebt.id },
-          data: { minimumPence: Math.abs(amountPence) },
+          data: { minimumPence: Math.abs(amountPence), revision: { increment: 1 } },
         });
       }
     }
@@ -271,7 +277,7 @@ export async function importStatementRows(rows: Array<{
         categoryId: rule?.categoryId || mappedCategory?.id || null,
         date,
         amountPence,
-        flow,
+        flow: transactional ? "transfer" : flow,
         description,
       },
     });
@@ -282,6 +288,7 @@ export async function importStatementRows(rows: Array<{
 
 export async function deleteMoneyTransaction(transactionId: string) {
   const householdId = await getHouseholdIdOrThrow();
+  if(await prisma.debtEntry.findFirst({where:{transactionId,debt:{householdId}}})) throw new Error("This transaction is linked to debt history. Correct the debt ledger first; linked bank records are retained for audit.");
   await prisma.transaction.deleteMany({ where: { id: transactionId, householdId } });
   return { ok: true };
 }

@@ -541,6 +541,7 @@ model Transaction {
   description String?
   potId       String? // optional: direct to pot
 
+  debtEntry DebtEntry?
   household Household       @relation(fields: [householdId], references: [id], onDelete: Cascade)
   account   Account?        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   category  BudgetCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
@@ -643,7 +644,9 @@ model CategoryRule {
 
 model FinancialProfile {
   householdId        String   @id
-  debtStrategy       String   @default("avalanche")
+  debtStrategy       String   @default("snowball")
+  repaymentPlan      Json?
+  planSnapshots      DebtPlanSnapshot[]
   extraPaymentPence  Int      @default(0)
   fireTargetPence    Int      @default(0)
   emergencyFundMonths Int     @default(3)
@@ -660,6 +663,11 @@ model Debt {
   aprBasisPoints Int      @default(0)
   minimumPence   Int      @default(0)
   promotionalEndDate DateTime?
+  status         String @default("active")
+  details        Json?
+  settledOn      DateTime? @db.Date
+  revision       Int @default(0)
+  entries        DebtEntry[]
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -682,4 +690,34 @@ model FinancialGoal {
   household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
 
   @@index([householdId])
+}
+
+// Immutable ledger: corrections void an entry and replay from the opening balance.
+model DebtEntry {
+  id String @id @default(cuid())
+  debtId String
+  requestId String @unique
+  kind String
+  date DateTime @db.Date
+  amountPence Int
+  interestPence Int @default(0)
+  feesPence Int @default(0)
+  note String @default("")
+  transactionId String? @unique
+  voidedAt DateTime?
+  createdAt DateTime @default(now())
+  debt Debt @relation(fields: [debtId], references: [id], onDelete: Restrict)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  @@index([debtId, date])
+}
+
+model DebtPlanSnapshot {
+  id String @id @default(cuid())
+  householdId String
+  name String
+  kind String
+  inputs Json
+  createdAt DateTime @default(now())
+  profile FinancialProfile @relation(fields: [householdId], references: [householdId], onDelete: Cascade)
+  @@index([householdId, createdAt])
 }

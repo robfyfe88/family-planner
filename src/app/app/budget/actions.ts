@@ -493,6 +493,7 @@ export async function saveCommitment(payload: {
         where: { id: existing.id },
         data: {
           name: label,
+          revision: { increment: 1 },
           ...(existing.minimumPence === 0 ? { minimumPence } : {}),
         },
       })

@@ -3,7 +3,11 @@
 import { prisma } from "@/lib/prisma";
 import { getHouseholdIdOrThrow } from "@/lib/household";
 
-const pence = (value: number) => Math.max(0, Math.round((Number(value) || 0) * 100));
+import { toForecastDebt } from "@/lib/debt-record";
+import { planSchema, strategySchema, eligibleDebt } from "@/lib/debt-domain";
+
+const pence = (value: number) =>
+  Math.max(0, Math.round((Number(value) || 0) * 100));
 const UNFORESEEN_POT_NAME = "Unforeseen costs buffer";
 
 export async function fetchUnforeseenBuffer() {
@@ -28,7 +32,10 @@ export async function fetchUnforeseenBuffer() {
   };
 }
 
-export async function saveUnforeseenBuffer(input: { target: number; balance: number }) {
+export async function saveUnforeseenBuffer(input: {
+  target: number;
+  balance: number;
+}) {
   const householdId = await getHouseholdIdOrThrow();
   const targetPence = pence(input.target);
   const balancePence = Math.min(targetPence, pence(input.balance));
@@ -65,8 +72,14 @@ export async function fetchFreedomData() {
       update: {},
       create: { householdId },
     }),
-    prisma.debt.findMany({ where: { householdId }, orderBy: { createdAt: "asc" } }),
-    prisma.financialGoal.findMany({ where: { householdId }, orderBy: { createdAt: "asc" } }),
+    prisma.debt.findMany({
+      where: { householdId },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.financialGoal.findMany({
+      where: { householdId },
+      orderBy: { createdAt: "asc" },
+    }),
   ]);
   let goals = existingGoals;
   if (!goals.some((goal) => /emergency|rainy day|buffer/i.test(goal.name))) {
@@ -78,19 +91,26 @@ export async function fetchFreedomData() {
 
   return {
     profile: {
-      strategy: profile.debtStrategy === "snowball" ? "snowball" as const : "avalanche" as const,
+      strategy: strategySchema.parse(profile.debtStrategy),
+      plan: profile.repaymentPlan
+        ? planSchema.parse(profile.repaymentPlan)
+        : undefined,
       extraPayment: profile.extraPaymentPence / 100,
       fireTarget: profile.fireTargetPence / 100,
       emergencyFundMonths: profile.emergencyFundMonths,
     },
-    debts: debts.map((debt) => ({
-      id: debt.id,
-      name: debt.name,
-      balance: debt.balancePence / 100,
-      apr: debt.aprBasisPoints / 100,
-      minimum: debt.minimumPence / 100,
-      promotionalEndDate: debt.promotionalEndDate?.toISOString().slice(0, 10) ?? "",
-    })),
+    debts: debts
+      .filter((d) => eligibleDebt(toForecastDebt(d)))
+      .map((debt) => ({
+        forecastDebt: toForecastDebt(debt),
+        id: debt.id,
+        name: debt.name,
+        balance: debt.balancePence / 100,
+        apr: debt.aprBasisPoints / 100,
+        minimum: debt.minimumPence / 100,
+        promotionalEndDate:
+          debt.promotionalEndDate?.toISOString().slice(0, 10) ?? "",
+      })),
     goals: goals.map((goal) => ({
       id: goal.id,
       name: goal.name,
@@ -103,7 +123,7 @@ export async function fetchFreedomData() {
 }
 
 export async function saveFinancialProfile(input: {
-  strategy: "avalanche" | "snowball";
+  strategy: import("@/lib/debt-domain").Strategy;
   extraPayment: number;
   fireTarget: number;
   emergencyFundMonths: number;
@@ -115,14 +135,20 @@ export async function saveFinancialProfile(input: {
       debtStrategy: input.strategy,
       extraPaymentPence: pence(input.extraPayment),
       fireTargetPence: pence(input.fireTarget),
-      emergencyFundMonths: Math.max(1, Math.min(12, Math.round(input.emergencyFundMonths || 3))),
+      emergencyFundMonths: Math.max(
+        1,
+        Math.min(12, Math.round(input.emergencyFundMonths || 3)),
+      ),
     },
     create: {
       householdId,
       debtStrategy: input.strategy,
       extraPaymentPence: pence(input.extraPayment),
       fireTargetPence: pence(input.fireTarget),
-      emergencyFundMonths: Math.max(1, Math.min(12, Math.round(input.emergencyFundMonths || 3))),
+      emergencyFundMonths: Math.max(
+        1,
+        Math.min(12, Math.round(input.emergencyFundMonths || 3)),
+      ),
     },
   });
   return { ok: true };
@@ -137,7 +163,8 @@ export async function saveDebt(input: {
   promotionalEndDate?: string;
 }) {
   const householdId = await getHouseholdIdOrThrow();
-  const persistedId = input.id && !input.id.startsWith("new-") ? input.id : undefined;
+  const persistedId =
+    input.id && !input.id.startsWith("new-") ? input.id : undefined;
   const data = {
     name: input.name.trim() || "Untitled debt",
     balancePence: pence(input.balance),
@@ -149,9 +176,21 @@ export async function saveDebt(input: {
   };
 
   if (persistedId) {
-    const existing = await prisma.debt.findFirst({ where: { id: persistedId, householdId } });
+    const existing = await prisma.debt.findFirst({
+      where: { id: persistedId, householdId },
+    });
     if (!existing) throw new Error("Debt not found");
-    const saved = await prisma.debt.update({ where: { id: persistedId }, data });
+    if (
+      existing.details ||
+      (await prisma.debtEntry.count({ where: { debtId: existing.id } }))
+    )
+      throw new Error(
+        "Use Debt freedom to edit tracked debts and reconcile balances.",
+      );
+    const saved = await prisma.debt.update({
+      where: { id: persistedId },
+      data,
+    });
     return { id: saved.id };
   }
   const saved = await prisma.debt.create({ data: { householdId, ...data } });
@@ -160,7 +199,10 @@ export async function saveDebt(input: {
 
 export async function removeDebt(id: string) {
   const householdId = await getHouseholdIdOrThrow();
-  await prisma.debt.deleteMany({ where: { id, householdId } });
+  await prisma.debt.updateMany({
+    where: { id, householdId },
+    data: { status: "archived", revision: { increment: 1 } },
+  });
   return { ok: true };
 }
 
@@ -178,11 +220,15 @@ export async function saveGoal(input: {
     targetPence: pence(input.target),
     savedPence: pence(input.saved),
     monthlyPence: pence(input.monthly),
-    targetDate: input.targetDate ? new Date(`${input.targetDate}T00:00:00.000Z`) : null,
+    targetDate: input.targetDate
+      ? new Date(`${input.targetDate}T00:00:00.000Z`)
+      : null,
   };
 
   if (input.id) {
-    const existing = await prisma.financialGoal.findFirst({ where: { id: input.id, householdId } });
+    const existing = await prisma.financialGoal.findFirst({
+      where: { id: input.id, householdId },
+    });
     if (!existing) throw new Error("Goal not found");
     return prisma.financialGoal.update({ where: { id: input.id }, data });
   }
