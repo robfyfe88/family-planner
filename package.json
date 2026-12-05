@@ -13,7 +13,9 @@
     "prisma:generate": "prisma generate",
     "prisma:seed": "prisma db seed",
     "test": "tsx --test src/lib/*.test.ts scripts/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:deploy": "node scripts/deploy-build.mjs",
+    "prisma:deploy": "prisma migrate deploy"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
