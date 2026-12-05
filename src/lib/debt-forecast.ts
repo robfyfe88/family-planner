@@ -1,3 +1,4 @@
+import { allocateSurplus } from "./debt-surplus";
 import {
   debtSchema,
   eligibleDebt,
@@ -30,6 +31,7 @@ export type ForecastMonth = {
   unused: number;
   allocations: Allocation[];
   cleared: string[];
+  paymentOrder: string[];
 };
 export function monthlyRate(d: ForecastDebt, month: string) {
   const s = d.details;
@@ -87,6 +89,7 @@ export function forecastDebts(
   const assumptions = [
     "Interest is estimated monthly on opening balances, rounded to the nearest penny per account. Payments follow interest. Promotional rates apply through the expiry month.",
     "Settlement quotes are used only for actual settlements; projections use balances plus estimated interest and fees.",
+    "Future months repeat the starting month’s income, commitments and surplus. Update the plan when these change. Savings are planned contributions, not recorded transfers.",
     "Minimum-only does not roll released payments forward. Other strategies retain the starting repayment budget.",
   ];
   for (const d of debts) {
@@ -112,17 +115,8 @@ export function forecastDebts(
     0,
   );
   const surplus = Math.max(0, (availableSurplusPence ?? 0) - plan.reservePence);
-  const released = Math.max(0, plan.committedScheduledPence - scheduled);
-  const extraCapacity = Math.max(0, surplus - released);
-  const extra =
-    plan.strategy === "minimum"
-      ? 0
-      : plan.mode === "fixed"
-        ? plan.extraPence
-        : Math.round(
-            extraCapacity *
-              (plan.mode === "all" ? 1 : plan.surplusPercent / 100),
-          );
+  const split = allocateSurplus(plan, availableSurplusPence ?? 0, scheduled);
+  const extra = split.debt;
   if (plan.mode !== "fixed" && availableSurplusPence === undefined)
     warnings.add("Surplus unavailable; no surplus-based overpayment assumed.");
   const monthlyBudget =
@@ -279,6 +273,7 @@ export function forecastDebts(
       unused: remaining,
       allocations,
       cleared,
+      paymentOrder: priority.map((d) => d.id),
     });
   }
   const complete = !blocked && [...balances.values()].every((v) => v === 0);
@@ -288,6 +283,7 @@ export function forecastDebts(
     startingDebt,
     monthlyBudget,
     extra,
+    savings: split.savings,
     scheduled,
     order: ordered.map((d) => d.id),
     months,

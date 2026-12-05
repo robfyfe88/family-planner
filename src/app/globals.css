@@ -2196,3 +2196,22 @@ body {
 .df-table-wrap tbody th { background:transparent; color:inherit; }
 @media(max-width:700px) { .debt-freedom-v2 { gap:16px; } }
 .debt-freedom-v2 textarea { display:block; width:100%; min-height:90px; border:1px solid #cbd7ce; border-radius:9px; padding:10px; background:white; }
+
+.df-surplus { min-width: 0; }
+.df-surplus input[type="range"] { width: 100%; accent-color: #2563eb; }
+.df-month-picker { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 24px; }
+.df-surplus-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.df-surplus-table caption { text-align: left; margin-bottom: 12px; }
+.df-surplus-table th, .df-surplus-table td { padding: 12px; text-align: right; border-bottom: 1px solid #dbe3ee; white-space: nowrap; }
+.df-surplus-table th:first-child { text-align: left; white-space: normal; min-width: 140px; }
+.df-surplus-table tfoot { font-weight: 700; }
+.df-surplus-cards { display: none; }
+@media (max-width: 640px) {
+  .df-surplus-desktop { display: none; }
+  .df-surplus-cards { display: grid; gap: 12px; }
+  .df-surplus-cards article { padding: 16px; border: 1px solid #dbe3ee; border-radius: 12px; }
+  .df-surplus-cards h4 { margin: 0 0 12px; }
+  .df-surplus-cards dl { margin: 0; }
+  .df-surplus-cards dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+  .df-surplus-cards dd { margin: 0; white-space: nowrap; }
+}

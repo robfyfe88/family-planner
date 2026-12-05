@@ -25,6 +25,7 @@ import { forecastDebts } from "@/lib/debt-forecast";
 import { actualProgress, milestoneHistory } from "@/lib/debt-progress";
 import { DebtEditor, PaymentEditor } from "./DebtForms";
 import { DebtPlanControls, strategies } from "./DebtPlanControls";
+import DebtSurplus from "./DebtSurplus";
 import DebtSetupImport from "./DebtSetupImport";
 import FinancialRoadmap from "./FinancialRoadmap";
 
@@ -387,6 +388,21 @@ function DebtWorkspace({
       )}
       {tab === "plan" && (
         <>
+          <DebtSurplus
+            plan={calculationPlan}
+            patch={patch}
+            forecast={forecast}
+            debts={data.debts}
+            surplus={budget?.surplus}
+            busy={busy || !parsedDraft.success}
+            changed={changed}
+            save={() => {
+              void run(
+                () => saveDebtPlan(draft, "Surplus allocation", true),
+                "Debt and savings allocation adopted.",
+              );
+            }}
+          />
           <div className="overview-grid">
             <section className="finance-panel df-target">
               <span className="section-kicker">Your current target</span>

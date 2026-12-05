@@ -79,3 +79,25 @@ The live repayment-category mismatch cannot be reconciled without the actual dat
 `vercel.json` explicitly sets the build command to `npm run build:deploy`. That command generates Prisma Client, runs `prisma migrate deploy` for production, and only then builds Next.js. A missing production `DATABASE_URL` or failed migration stops the build. Vercel preview/development builds generate the client and compile without applying migrations, so preview deployments must use a database already at the required schema version if database-backed pages are exercised.
 
 For the reported `P2022` / missing `Debt.status` error, deploy this build configuration to the same Vercel project with its existing Production `DATABASE_URL`. The pending `20261205130000_debt_freedom_roadmap` migration will add the column and the related plan/history structures. The build log must show a successful migration before Next.js starts. This configuration does not reset or seed household data. `npm run prisma:deploy` is also available for an explicit release step. The production database has not been accessed directly from this Codex workspace.
+
+### Surplus alongside savings
+
+Your plan now shows a selectable monthly payment breakdown: scheduled repayments,
+recycled scheduled money, new surplus, event funding and total cash paid (including
+settlement fees). Recycled money is attributed first in the engine's repayment
+order, then new surplus, then positive event funding. Unused debt budget remains
+unallocated.
+
+The optional `split` mode uses linked debt/savings percentages. It reserves the
+configured cash reserve and previously released scheduled payments before dividing
+new surplus, with penny-conserving rounding. Existing fixed/percentage/all modes
+retain their behaviour. Minimum-only plans can save the available surplus.
+Savings are planned contributions, never automatic updates to recorded balances.
+The same split calculation feeds the finance overview and monthly plan.
+
+Existing savings commitments are still deducted before surplus is calculated.
+To replace a fixed savings commitment, remove it in the monthly budget and then
+adopt the split; retaining it makes the new savings additional. No commitments are
+automatically removed. Future forecast months repeat the starting budget, with
+configured events applied separately to debt payments; they do not fetch future
+month budget overrides. These assumptions are stated beside the breakdown.

@@ -69,6 +69,9 @@ export function DebtPlanControls({
           >
             <option value="fixed">Fixed amount</option>
             <option value="percent">Percentage of surplus</option>
+            <option value="split">
+              Split surplus between debt and savings
+            </option>
             <option value="all">All available surplus</option>
           </select>
         </label>
@@ -78,7 +81,7 @@ export function DebtPlanControls({
           onChange={(v) => patch({ extraPence: v })}
         />
         <label>
-          Surplus allocation (%)
+          Surplus to debt (%) · remainder goes to savings in split mode
           <input
             type="number"
             min="0"

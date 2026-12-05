@@ -80,7 +80,7 @@ export const planSchema = z.object({
   startMonth: monthSchema,
   strategy: strategySchema.default("snowball"),
   extraPence: moneySchema.default(0),
-  mode: z.enum(["fixed", "percent", "all"]).default("fixed"),
+  mode: z.enum(["fixed", "percent", "all", "split"]).default("fixed"),
   surplusPercent: z.number().min(0).max(100).default(100),
   reservePence: moneySchema.default(0),
   // Preserve this commitment when accounts settle; it is not recomputed downwards.

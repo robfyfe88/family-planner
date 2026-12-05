@@ -1,4 +1,5 @@
 "use client";
+import { allocateSurplus } from "@/lib/debt-surplus";
 
 import React from "react";
 import {
@@ -131,7 +132,8 @@ export default function FinanceHub() {
   const extraAfterCommitments = roundMoney(Math.max(0, income - expenses - debtMinimums));
   const starterEmergencyTarget = (profile.plan?.protectedPence ?? 200000) / 100;
   const fullEmergencyTarget = (profile.plan?.emergencyTargetPence ?? 1200000) / 100;
-  const baseSuggestedSavings = emergencySaved < starterEmergencyTarget
+  const surplusSplit = profile.plan?.mode === "split" ? allocateSurplus(profile.plan, Math.round(extraAfterCommitments * 100), Math.round(debtMinimums * 100)) : null;
+  const baseSuggestedSavings = surplusSplit ? surplusSplit.savings / 100 : emergencySaved < starterEmergencyTarget
     ? Math.min(
         roundMoney(starterEmergencyTarget - emergencySaved),
         attackableDebtTotal > 0 ? Math.ceil(extraAfterCommitments * 100 / 2) / 100 : extraAfterCommitments
@@ -139,11 +141,11 @@ export default function FinanceHub() {
     : attackableDebtTotal === 0 ? extraAfterCommitments : 0;
   const planAvailable = Math.max(0, extraAfterCommitments - baseSuggestedSavings - (profile.plan?.reservePence ?? 0) / 100);
   const releasedPayments = Math.max(0, (profile.plan?.committedScheduledPence ?? 0) / 100 - debtMinimums);
-  const proposedDebtExtra = profile.strategy === "minimum" ? 0 : attackableDebtTotal > 0 ? profile.plan
+  const proposedDebtExtra = surplusSplit ? (surplusSplit.recycled + surplusSplit.debt) / 100 : profile.strategy === "minimum" ? 0 : attackableDebtTotal > 0 ? profile.plan
     ? releasedPayments + (profile.plan.mode === "fixed" ? profile.plan.extraPence / 100 : Math.max(0, planAvailable - releasedPayments) * (profile.plan.mode === "all" ? 1 : profile.plan.surplusPercent / 100))
     : planAvailable : 0;
   const suggestedDebtExtra = roundMoney(Math.min(proposedDebtExtra, overpaymentCapacity(debts)));
-  const suggestedSavings = roundMoney(baseSuggestedSavings + proposedDebtExtra - suggestedDebtExtra);
+  const suggestedSavings = roundMoney(baseSuggestedSavings + (surplusSplit ? 0 : proposedDebtExtra - suggestedDebtExtra));
   const shortfall = roundMoney(Math.max(0, expenses + debtMinimums - income));
   const payoff = React.useMemo(
     () => calculatePayoff(debts, profile.strategy, Math.max(0, suggestedDebtExtra - releasedPayments), profile.plan),

@@ -1,4 +1,5 @@
 "use client";
+import { allocateSurplus } from "@/lib/debt-surplus";
 
 import React from "react";
 import {
@@ -306,16 +307,17 @@ export default function ModernMonthlyPlan({
   const priorityDebt = orderedDebts[0];
   const fixedZeroDebts = activeProjectedDebts.filter((debt) => !canReceiveOverpayment(debt));
   const positiveAvailable = Math.max(0, availableToAssign);
-  const baseEmergencyContribution = needsStarterBuffer && positiveAvailable > 0
+  const surplusSplit = repaymentPlan?.mode === "split" ? allocateSurplus(repaymentPlan, Math.round(positiveAvailable * 100), Math.round(debtMinimums * 100)) : null;
+  const baseEmergencyContribution = surplusSplit ? surplusSplit.savings / 100 : needsStarterBuffer && positiveAvailable > 0
     ? Math.min(
         roundMoney(oneMonthBuffer - emergencySaved),
         priorityDebt ? Math.ceil(positiveAvailable * 100 / 2) / 100 : positiveAvailable
       )
     : 0;
-  const proposedDebtOverpayment = strategy === "minimum" ? 0 : priorityDebt ? repaymentPlan ? forecastDebtExtra + Math.max(0, debts.reduce((s, d) => s + d.minimum, 0) - debtMinimums) : roundMoney(Math.max(0, positiveAvailable - baseEmergencyContribution)) : 0;
+  const proposedDebtOverpayment = surplusSplit ? (surplusSplit.recycled + surplusSplit.debt) / 100 : strategy === "minimum" ? 0 : priorityDebt ? repaymentPlan ? forecastDebtExtra + Math.max(0, debts.reduce((s, d) => s + d.minimum, 0) - debtMinimums) : roundMoney(Math.max(0, positiveAvailable - baseEmergencyContribution)) : 0;
   const debtOverpayment = roundMoney(Math.min(proposedDebtOverpayment, overpaymentCapacity(activeProjectedDebts)));
-  const emergencyContribution = roundMoney(baseEmergencyContribution + proposedDebtOverpayment - debtOverpayment);
-  const futureContribution = priorityDebt ? 0 : roundMoney(Math.max(0, positiveAvailable - emergencyContribution));
+  const emergencyContribution = roundMoney(baseEmergencyContribution + (surplusSplit ? 0 : proposedDebtOverpayment - debtOverpayment));
+  const futureContribution = surplusSplit || priorityDebt ? 0 : roundMoney(Math.max(0, positiveAvailable - emergencyContribution));
   const debtAllocations = allocateDebtOverpayment(activeProjectedDebts, strategy, debtOverpayment, repaymentPlan).allocations;
   const debtFreeMonths = estimateDebtFreeMonths(activeProjectedDebts, strategy, debtOverpayment, repaymentPlan);
   const debtFreeDate = debtFreeMonths > 0 && debtFreeMonths < 600
@@ -805,6 +807,8 @@ export default function ModernMonthlyPlan({
                 <p>
                   {availableToAssign < 0
                     ? `Your planned commitments are ${money(Math.abs(availableToAssign))} above income. Review the commitments or update expected pay before adding extra debt or savings payments.`
+                    : surplusSplit
+                      ? "Your adopted debt and savings percentages divide the surplus after your reserve. Released repayments remain committed to debt."
                     : priorityDebt
                       ? `${strategy === "avalanche" ? "Highest APR first saves the most interest." : "Smallest balance first creates the quickest win."} Every pound left after commitments and real-life allowances is assigned below.`
                       : fixedZeroDebts.length
@@ -813,7 +817,8 @@ export default function ModernMonthlyPlan({
                 </p>
               </div>
               <div className="recommendation-split">
-                <RecommendationLine icon={<ShieldCheck />} label="Emergency buffer" value={emergencyContribution} note={fullEmergencyTarget > 0 ? `${money(emergencySaved)} of ${money(fullEmergencyTarget)} target saved` : "Set after essential costs are entered"} />
+                {surplusSplit && <RecommendationLine icon={<WalletCards />} label="Left unallocated" value={roundMoney(Math.max(0, positiveAvailable - emergencyContribution - debtOverpayment))} note="Includes your reserve and unused debt allocation" />}
+                <RecommendationLine icon={<ShieldCheck />} label={surplusSplit ? "Planned savings" : "Emergency buffer"} value={emergencyContribution} note={fullEmergencyTarget > 0 ? `${money(emergencySaved)} of ${money(fullEmergencyTarget)} target saved` : "Set after essential costs are entered"} />
                 {priorityDebt ? debtAllocations.map((allocation, index) => {
                   const debt = activeProjectedDebts.find((item) => item.id === allocation.id);
                   return (
@@ -829,7 +834,7 @@ export default function ModernMonthlyPlan({
                   <RecommendationLine icon={<Sparkles />} label="Additional savings" value={futureContribution} note={fixedZeroDebts.length ? "Restricted accounts remain on their scheduled payments" : "After this month’s costs and safety buffer"} />
                 )}
               </div>
-              <small className="recommendation-note">Until the protected starter target is saved, available money is split between your emergency buffer and eligible debts. Overpayment restrictions are respected. No debt is allocated more than its remaining balance.</small>
+              <small className="recommendation-note">{surplusSplit ? "Your Debt freedom surplus split is active. Unused debt money stays unallocated; savings shown here are planned contributions." : "Until the protected starter target is saved, available money is split between your emergency buffer and eligible debts."} Overpayment restrictions are respected. No debt is allocated more than its remaining balance.</small>
             </section>
           </div>
         </div>
