@@ -20,7 +20,13 @@ const rate = z.number().min(0).max(1000);
 export const debtDetailsSchema = z.object({
   lender: z.string().max(200).default(""),
   category: z
-    .enum(["consumer", "mortgage", "transactional", "salary-sacrifice"])
+    .enum([
+      "consumer",
+      "family-loan",
+      "mortgage",
+      "transactional",
+      "salary-sacrifice",
+    ])
     .default("consumer"),
   responsibleMember: z.string().max(200).default(""),
   originalPence: moneySchema.default(0),
@@ -83,6 +89,8 @@ export const planSchema = z.object({
   mode: z.enum(["fixed", "percent", "all", "split"]).default("fixed"),
   surplusPercent: z.number().min(0).max(100).default(100),
   reservePence: moneySchema.default(0),
+  savingsOpeningPence: moneySchema.optional(),
+  savingsAnnualRate: z.number().min(0).max(100).default(0),
   // Preserve this commitment when accounts settle; it is not recomputed downwards.
   committedScheduledPence: moneySchema.default(0),
   horizon: z.number().int().min(1).max(600).default(360),
@@ -123,11 +131,16 @@ export const monthLabel = (month: string | null) =>
         timeZone: "UTC",
       })
     : "Not reached";
+export function isRepaymentCategory(d: ForecastDebt) {
+  return (
+    d.details.category === "consumer" || d.details.category === "family-loan"
+  );
+}
 export function eligibleDebt(d: ForecastDebt) {
   return (
     d.status === "active" &&
     d.details.eligible &&
-    d.details.category === "consumer" &&
+    isRepaymentCategory(d) &&
     d.balancePence > 0
   );
 }

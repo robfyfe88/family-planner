@@ -14,6 +14,7 @@ import {
   debtDetailsSchema,
   debtSchema,
   eligibleDebt,
+  isRepaymentCategory,
   gbp,
   monthLabel,
   nextMonth,
@@ -232,7 +233,7 @@ function DebtWorkspace({
   const original = data.debts
     .filter(
       (d) =>
-        d.details.category === "consumer" &&
+        isRepaymentCategory(d) &&
         d.details.eligible &&
         (d.status === "active" || d.status === "settled"),
     )
@@ -529,7 +530,13 @@ function DebtWorkspace({
               })}
             </section>
           </div>
-          <DebtChart data={data} forecast={forecast} historical={historical} />
+          <DebtChart
+            data={data}
+            forecast={forecast}
+            historical={historical}
+            plan={calculationPlan}
+            patch={patch}
+          />
           <section className="finance-panel">
             <div className="panel-title-row">
               <div>
@@ -566,7 +573,11 @@ function DebtWorkspace({
                   <div>
                     <b>{d.name}</b>
                     <small>
-                      {d.status} · {d.details.category} ·{" "}
+                      {d.status} ·{" "}
+                      {d.details.category === "family-loan"
+                        ? "Family loan"
+                        : d.details.category}{" "}
+                      ·{" "}
                       {d.details.rateType === "unknown"
                         ? "Interest unconfirmed"
                         : `${d.details.annualRate}% ${d.details.rateType}`}
@@ -672,7 +683,13 @@ function DebtWorkspace({
       )}
       {tab === "history" && (
         <>
-          <DebtChart data={data} forecast={forecast} historical={historical} />
+          <DebtChart
+            data={data}
+            forecast={forecast}
+            historical={historical}
+            plan={calculationPlan}
+            patch={patch}
+          />
           <section className="finance-panel">
             <h3>Actual milestones</h3>
             <p>

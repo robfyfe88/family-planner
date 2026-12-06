@@ -11,8 +11,16 @@ import {
   Legend,
 } from "recharts";
 import { Download } from "lucide-react";
-import { gbp, monthLabel, type ForecastDebt } from "@/lib/debt-domain";
+import {
+  gbp,
+  monthLabel,
+  isRepaymentCategory,
+  type RepaymentPlan,
+  type ForecastDebt,
+} from "@/lib/debt-domain";
 import type { DebtForecast } from "@/lib/debt-forecast";
+import { forecastSavings } from "@/lib/savings-forecast";
+import { PenceInput } from "./DebtPlanControls";
 import { reconcileBalance } from "@/lib/debt-progress";
 import type { fetchDebtWorkspace } from "@/app/app/budget/debt-actions";
 type Workspace = Awaited<ReturnType<typeof fetchDebtWorkspace>>;
@@ -20,11 +28,27 @@ export function DebtChart({
   data,
   forecast,
   historical,
+  plan,
+  patch,
 }: {
   data: Workspace;
   forecast: DebtForecast;
   historical: DebtForecast | null;
+  plan: RepaymentPlan;
+  patch: (p: Partial<RepaymentPlan>) => void;
 }) {
+  const recordedSavings =
+    data.goals.find((g) => /emergency|rainy day/i.test(g.name))?.savedPence ??
+    0;
+  const opening = plan.savingsOpeningPence ?? recordedSavings;
+  const savings = forecastSavings(
+    opening,
+    plan.savingsAnnualRate,
+    forecast.months.map((m) => ({
+      month: m.month,
+      contribution: forecast.savings,
+    })),
+  );
   const actualDates = [
     ...new Set(
       data.entries.filter((e) => !e.voidedAt).map((e) => e.date.slice(0, 7)),
@@ -42,7 +66,7 @@ export function DebtChart({
     if (actualDates.includes(month)) {
       const eligible = data.debts.filter(
         (d) =>
-          d.details.category === "consumer" &&
+          isRepaymentCategory(d) &&
           d.details.eligible &&
           (d.status === "active" || d.status === "settled"),
       );
@@ -80,6 +104,10 @@ export function DebtChart({
           ? null
           : historical.months.find((m) => m.month === month)!.closing / 100,
       actual,
+      savings:
+        savings.months.find((m) => m.month === month)?.closing === undefined
+          ? null
+          : savings.months.find((m) => m.month === month)!.closing / 100,
     };
   });
   const latest = points
@@ -90,10 +118,84 @@ export function DebtChart({
       <div className="panel-title-row">
         <div>
           <span className="section-kicker">The path ahead</span>
-          <h3>Debt reduction over time</h3>
+          <h3>Debt and savings over time</h3>
         </div>
         <small>Forecasts are estimates</small>
       </div>
+      <div className="df-fields">
+        <PenceInput
+          label="Savings at forecast start (£)"
+          value={opening}
+          onChange={(value) => patch({ savingsOpeningPence: value })}
+        />
+        <label>
+          Savings interest rate (% AER)
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={plan.savingsAnnualRate}
+            onChange={(e) =>
+              patch({
+                savingsAnnualRate: Math.min(
+                  100,
+                  Math.max(0, Number(e.target.value)),
+                ),
+              })
+            }
+          />
+        </label>
+      </div>
+      <p>
+        Starting savings are{" "}
+        {plan.savingsOpeningPence === undefined
+          ? "taken from your recorded emergency savings"
+          : "your forecast starting balance"}
+        . Set the amount held at the start of {monthLabel(plan.startMonth)}.
+        These inputs only change the forecast; use “Adopt as active plan” below
+        to save them.
+      </p>
+      <div className="df-fields" aria-live="polite">
+        <div>
+          <span>
+            {forecast.complete && savings.complete
+              ? `Savings when debt-free · ${monthLabel(forecast.debtFreeDate)}`
+              : "Savings at end of available forecast"}
+          </span>
+          <h3>{gbp(savings.closing)}</h3>
+        </div>
+        <div>
+          <span>New savings contributions</span>
+          <h3>{gbp(savings.contributions)}</h3>
+        </div>
+        <div>
+          <span>Estimated interest earned</span>
+          <h3>{gbp(savings.interest)}</h3>
+        </div>
+      </div>
+      {!savings.complete && (
+        <p role="alert">
+          Savings projection stopped before the debt-free date because the
+          balance exceeded safe calculation limits. Reduce the rate or forecast
+          horizon.
+        </p>
+      )}
+      {!forecast.complete && (
+        <p>
+          A debt-free date has not been reached. This savings balance is only
+          for the months shown.
+        </p>
+      )}
+      <p>
+        Includes {gbp(opening)} starting savings and {gbp(forecast.savings)}{" "}
+        saved at each month end from your surplus split, earning a constant{" "}
+        {plan.savingsAnnualRate}% AER compounded monthly. Interest is rounded to
+        pennies each month, before tax. Existing savings commitments,
+        withdrawals and unused debt money are not added. The projection stops at
+        debt freedom, including family loans in your plan; recorded savings
+        balances are unchanged.
+      </p>
       <p>
         {historical
           ? "Original plan is preserved from your first adopted snapshot."
@@ -114,7 +216,7 @@ export function DebtChart({
       <div
         className="df-chart"
         role="img"
-        aria-label="Original, revised and actual outstanding debt. Values are available in the table below."
+        aria-label="Original, revised and actual outstanding debt, alongside projected savings. Values are available in the table below."
       >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={points}>
@@ -126,6 +228,15 @@ export function DebtChart({
             />
             <Tooltip formatter={(v) => gbp(Number(v) * 100)} />
             <Legend />
+            <Line
+              isAnimationActive={false}
+              name="Projected savings"
+              dataKey="savings"
+              stroke="#2563eb"
+              strokeWidth={3}
+              dot={false}
+              connectNulls={false}
+            />
             <Line
               isAnimationActive={false}
               name="Original plan"
@@ -163,13 +274,14 @@ export function DebtChart({
                 <th>Original</th>
                 <th>Revised</th>
                 <th>Actual</th>
+                <th>Projected savings</th>
               </tr>
             </thead>
             <tbody>
               {points.map((p) => (
                 <tr key={p.month}>
                   <th>{p.label}</th>
-                  {[p.original, p.revised, p.actual].map((v, i) => (
+                  {[p.original, p.revised, p.actual, p.savings].map((v, i) => (
                     <td key={i}>
                       {v === null ? "—" : gbp(Math.round(v * 100))}
                     </td>

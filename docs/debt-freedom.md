@@ -101,3 +101,26 @@ adopt the split; retaining it makes the new savings additional. No commitments a
 automatically removed. Future forecast months repeat the starting budget, with
 configured events applied separately to debt payments; they do not fetch future
 month budget overrides. These assumptions are stated beside the breakdown.
+
+### Savings growth and family loans
+
+The debt chart also projects savings using the surplus split's monthly contribution.
+Set savings at the forecast start and the account's AER in Your plan (also available
+in Actual progress). The starting amount defaults to recorded emergency/rainy-day savings;
+a manual override is a forecast assumption and never changes actual saved balances.
+Adopting the plan persists the starting override and rate in repaymentPlan JSON.
+Older plans default to 0% interest. No database migration is needed.
+
+The monthly rate is `(1 + AER / 100)^(1/12) - 1`. Interest on the opening balance is
+rounded to pennies before the month-end contribution. The projection ends on the
+consumer debt clearance month and shows starting savings, contributions and earned
+interest separately. Incomplete debt forecasts are labelled as partial projections.
+This assumes a constant rate, no tax or withdrawals, and excludes contributions
+already in budget commitments and any unused debt allocation. It does not assume
+post-clearance redirection. Extreme balances stop before losing penny precision.
+
+Family loan is a distinct debt category included alongside consumer debt in the
+repayment forecast, budget capacity, actual progress, milestones and Baby Steps.
+Existing eligibility/status/overpayment controls still apply. Interest terms remain
+editable, including explicitly interest-free loans; selecting the category does not
+silently change contractual terms.

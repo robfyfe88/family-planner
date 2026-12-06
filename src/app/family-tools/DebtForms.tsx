@@ -110,6 +110,7 @@ export function DebtEditor({
                 }
               >
                 <option value="consumer">Consumer debt</option>
+                <option value="family-loan">Family loan</option>
                 <option value="mortgage">
                   Residential mortgage (excluded)
                 </option>
@@ -404,7 +405,7 @@ export function DebtEditor({
                   checked={form.details.eligible}
                   onChange={(e) => details({ eligible: e.target.checked })}
                 />{" "}
-                Include eligible consumer debt in snowball
+                Include this consumer debt or family loan in the repayment plan
               </label>
             </div>
             <label>

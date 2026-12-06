@@ -1,5 +1,6 @@
 import {
   eligibleDebt,
+  isRepaymentCategory,
   type ForecastDebt,
   type RepaymentPlan,
 } from "./debt-domain";
@@ -76,7 +77,7 @@ export function repaymentCapacity(input: {
 export function actualProgress(debts: ForecastDebt[], startingDebt: number) {
   const consumer = debts.filter(
     (d) =>
-      d.details.category === "consumer" &&
+      isRepaymentCategory(d) &&
       d.details.eligible &&
       (d.status === "active" || d.status === "settled"),
   );
@@ -122,9 +123,7 @@ export function babySteps(
   const debtComplete =
     debts.some(
       (d) =>
-        d.details.category === "consumer" &&
-        d.details.eligible &&
-        d.status === "settled",
+        isRepaymentCategory(d) && d.details.eligible && d.status === "settled",
     ) && !debts.some(eligibleDebt);
   const automatic = [
     saved >= plan.protectedPence && plan.protectedPence > 0,
@@ -165,7 +164,7 @@ export function milestoneHistory(
 ) {
   const relevant = debts.filter(
     (d) =>
-      d.details.category === "consumer" &&
+      isRepaymentCategory(d) &&
       d.details.eligible &&
       (d.status === "active" || d.status === "settled"),
   );
